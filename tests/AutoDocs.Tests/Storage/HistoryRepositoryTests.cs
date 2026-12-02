@@ -95,6 +95,21 @@ public class HistoryRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LegacySqliteTimestampRendersInTheViewersTimeZone()
+    {
+        await _repository.SaveCheckAsync(CreateResult(), "CLI");
+        await using var context = await _factory.CreateAsync();
+        await context.Database.ExecuteSqlRawAsync(
+            "UPDATE CheckRuns SET CheckedAt = '2026-01-31 22:15:00'");
+        var item = Assert.Single(await _repository.GetHistoryAsync());
+        var utc = new DateTime(2026, 1, 31, 22, 15, 0, DateTimeKind.Utc);
+        Assert.Equal(DateTimeKind.Utc, item.CheckedAt.Kind);
+        Assert.Equal(utc, item.LocalCheckedAt.UtcDateTime);
+        Assert.Equal(TimeZoneInfo.Local.GetUtcOffset(utc), item.LocalCheckedAt.Offset);
+        Assert.Equal(TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.Local), item.LocalCheckedAt.DateTime);
+    }
+
+    [Fact]
     public async Task SaveCheckAsync_SavesDiscrepancies()
     {
         var discrepancy = new Discrepancy(
@@ -171,6 +186,7 @@ public class HistoryRepositoryTests : IAsyncLifetime
             .ToListAsync();
 
         var snapshot = Assert.Single(snapshots);
+        Assert.Equal(DateTimeKind.Utc, snapshot.CreatedAt.Kind);
         var savedEndpoint = Assert.Single(snapshot.Endpoints);
 
         Assert.Equal(api.Title, snapshot.Title);

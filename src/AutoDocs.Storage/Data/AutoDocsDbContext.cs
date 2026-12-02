@@ -26,6 +26,13 @@ public class AutoDocsDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        var utcTimestamp = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
+            value => value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value,
+            value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
+
+        modelBuilder.Entity<CheckRunEntity>().Property(run => run.CheckedAt).HasConversion(utcTimestamp);
+        modelBuilder.Entity<ApiSnapshotEntity>().Property(snapshot => snapshot.CreatedAt).HasConversion(utcTimestamp);
+
         modelBuilder.Entity<ProjectEntity>(entity =>
         {
             entity.ToTable("Projects");

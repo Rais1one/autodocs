@@ -30,23 +30,7 @@ public class CheckService
     {
         var stopwatch = Stopwatch.StartNew();
 
-        var projectPath = Path.GetFullPath(request.ProjectPath);
-
-        if (!File.Exists(projectPath))
-        {
-            throw new FileNotFoundException(
-                "Файл проекта не найден.",
-                projectPath);
-        }
-
-        if (!string.Equals(
-                Path.GetExtension(projectPath),
-                ".csproj",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                "Необходимо указать файл .csproj.");
-        }
+        var projectPath = ProjectInput.Resolve(request.ProjectPath);
 
         var documentationPath =
             string.IsNullOrWhiteSpace(request.DocumentationPath)

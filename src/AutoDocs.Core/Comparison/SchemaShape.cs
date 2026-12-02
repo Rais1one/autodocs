@@ -5,7 +5,6 @@ namespace AutoDocs.Core.Comparison;
 
 internal static class SchemaShape
 {
-
     internal static string? Describe(IOpenApiSchema? schema)
     {
         if (schema is null) return null;
@@ -28,6 +27,8 @@ internal static class SchemaShape
 
         var node = new JsonObject { ["type"] = schema.Type?.ToString() };
         if (schema.Format is not null) node["format"] = schema.Format;
+        if (schema.MinLength is int min) node["minLength"] = min;
+        if (schema.MaxLength is int max) node["maxLength"] = max;
         if (schema.Items is not null) node["items"] = DescribeNode(schema.Items, ancestors);
         if (schema.Properties is { Count: > 0 })
         {

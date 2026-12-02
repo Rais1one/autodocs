@@ -33,7 +33,6 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Заголовок -->
 
                 <Grid Grid.Row="0">
 
@@ -58,7 +57,6 @@
                            Style="{StaticResource MutedTextStyle}"
                            Margin="0,16,0,16"/>
 
-                <!-- Таблица истории -->
 
                 <DataGrid Grid.Row="2"
                           ItemsSource="{Binding HistoryItems}"
@@ -137,10 +135,10 @@
 
                     <DataGrid.Columns>
 
-                        <DataGridTextColumn Header="Дата (UTC)"
-                                            Binding="{Binding CheckedAt,
-                                                StringFormat=dd.MM.yyyy HH:mm}"
-                                            Width="140"/>
+                        <DataGridTextColumn Header="Местное время"
+                                            Binding="{Binding LocalCheckedAt,
+                                                StringFormat=dd.MM.yyyy HH:mm zzz}"
+                                            Width="175"/>
 
                         <DataGridTextColumn Header="Проект"
                                             Binding="{Binding ProjectName}"
@@ -238,7 +236,6 @@
 
                 </DataGrid>
 
-                <!-- Открытие результата -->
 
                 <Button Grid.Row="3"
                         Content="Открыть результаты"

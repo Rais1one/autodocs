@@ -59,8 +59,19 @@ internal sealed class DtoSchemas
                     var propertySchema = Create(property.Type);
                     if (property.NullableAnnotation == NullableAnnotation.Annotated && propertySchema is OpenApiSchema inline)
                         inline.Type |= JsonSchemaType.Null;
+                    var validation = attributes.AsEnumerable();
+                    if (owner.IsRecord && property.DeclaringSyntaxReferences.Any(r =>
+                        r.GetSyntax() is Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax))
+                    {
+                        var parameter = owner.InstanceConstructors.SelectMany(c => c.Parameters)
+                            .FirstOrDefault(p => p.Name == property.Name && p.DeclaringSyntaxReferences.Any(r =>
+                                property.DeclaringSyntaxReferences.Any(source => source.SyntaxTree == r.SyntaxTree && source.Span == r.Span)));
+                        if (parameter is not null) validation = validation.Concat(parameter.GetAttributes());
+                    }
+                    if (property.Type.SpecialType == SpecialType.System_String && propertySchema is OpenApiSchema text)
+                        ApplyStringLimits(text, validation);
                     schema.Properties.Add(key, propertySchema);
-                    if (property.IsRequired || attributes.Any(a => a.AttributeClass?.Name is "RequiredAttribute" or "JsonRequiredAttribute")
+                    if (property.IsRequired || validation.Any(a => a.AttributeClass?.ToDisplayString() is "System.ComponentModel.DataAnnotations.RequiredAttribute" or "System.Text.Json.Serialization.JsonRequiredAttribute")
                         || property.NullableAnnotation != NullableAnnotation.Annotated && property.Type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
                         schema.Required.Add(key);
                 }
@@ -68,5 +79,26 @@ internal sealed class DtoSchemas
         }
         document.RegisterComponents();
         return new OpenApiSchemaReference(id, document);
+    }
+
+    private static void ApplyStringLimits(OpenApiSchema schema, IEnumerable<AttributeData> attributes)
+    {
+        foreach (var attribute in attributes)
+        {
+            if (attribute.ConstructorArguments.FirstOrDefault().Value is not int length || length < 0) continue;
+            switch (attribute.AttributeClass?.ToDisplayString())
+            {
+                case "System.ComponentModel.DataAnnotations.StringLengthAttribute":
+                    if (attribute.NamedArguments.FirstOrDefault(a => a.Key == "MinimumLength").Value.Value is int min)
+                        schema.MinLength = Math.Max(schema.MinLength ?? 0, min);
+                    goto case "System.ComponentModel.DataAnnotations.MaxLengthAttribute";
+                case "System.ComponentModel.DataAnnotations.MaxLengthAttribute":
+                    schema.MaxLength = Math.Min(schema.MaxLength ?? int.MaxValue, length);
+                    break;
+                case "System.ComponentModel.DataAnnotations.MinLengthAttribute":
+                    schema.MinLength = Math.Max(schema.MinLength ?? 0, length);
+                    break;
+            }
+        }
     }
 }

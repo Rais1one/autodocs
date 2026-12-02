@@ -26,23 +26,7 @@ public class GenerationService
     {
         var stopwatch = Stopwatch.StartNew();
 
-        var projectPath = Path.GetFullPath(request.ProjectPath);
-
-        if (!File.Exists(projectPath))
-        {
-            throw new FileNotFoundException(
-                "Файл проекта не найден.",
-                projectPath);
-        }
-
-        if (!string.Equals(
-                Path.GetExtension(projectPath),
-                ".csproj",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException(
-                "Необходимо указать файл .csproj.");
-        }
+        var projectPath = ProjectInput.Resolve(request.ProjectPath);
 
         if (!Enum.IsDefined(request.Format))
         {
@@ -56,6 +40,9 @@ public class GenerationService
                     Path.GetDirectoryName(projectPath)!,
                     "docs")
                 : Path.GetFullPath(request.OutputDirectory);
+
+        if (File.Exists(outputDirectory))
+            throw new IOException($"Путь для сохранения указывает на файл: {outputDirectory}");
 
         var api = await _analyzer.AnalyzeAsync(projectPath);
 

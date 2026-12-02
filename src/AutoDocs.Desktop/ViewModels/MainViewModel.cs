@@ -8,7 +8,7 @@ using AutoDocs.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using System.IO;
-using System.Threading.Tasks; 
+using System.Threading.Tasks;
 using System.Collections.ObjectModel;
 using AutoDocs.Core.Model;
 
@@ -638,7 +638,7 @@ public partial class MainViewModel : ObservableObject
 
                 $"Архивная проверка №{item.Id} от " +
 
-                $"{item.CheckedAt.ToLocalTime():dd.MM.yyyy HH:mm}. " +
+                $"{item.LocalCheckedAt:dd.MM.yyyy HH:mm zzz}. " +
 
                 $"Источник: {item.Source}.";
 

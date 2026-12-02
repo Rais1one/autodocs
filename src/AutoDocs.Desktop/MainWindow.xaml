@@ -41,7 +41,7 @@
                                FontWeight="Bold"
                                Margin="10,0,0,7"/>
 
-                    <TextBlock Text="Документация API без рутины"
+                    <TextBlock Text="Документция API без рутины"
                                FontSize="12"
                                Foreground="#8D9BB2"
                                TextWrapping="Wrap"

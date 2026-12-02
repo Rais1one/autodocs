@@ -14,4 +14,7 @@ public record CheckHistoryItem(
     int CurrentEndpointCount,
     int DocumentedEndpointCount,
     long DurationMs
-);
+)
+{
+    public DateTimeOffset LocalCheckedAt => new DateTimeOffset(CheckedAt).ToLocalTime();
+}

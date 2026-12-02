@@ -38,27 +38,28 @@ public class ProjectAnalyzer
             {
                 var controller = model.GetDeclaredSymbol(declaration) as INamedTypeSymbol;
                 if (controller is null || controller.IsAbstract || controller.DeclaredAccessibility != Accessibility.Public ||
-                    !controller.Name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase) || !seen.Add(controller))
+                    controller.ContainingType is not null || controller.IsGenericType || !IsController(controller) || !seen.Add(controller))
                     continue;
-                var prefixes = MvcAttributes(controller).Where(a => a.AttributeClass!.Name == "RouteAttribute")
-                    .Select(Template).DefaultIfEmpty("").ToList();
-                var name = controller.Name[..^"Controller".Length];
-                foreach (var method in controller.GetMembers().OfType<IMethodSymbol>())
+                var prefixes = ControllerPrefixes(controller);
+                var name = controller.Name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase)
+                    ? controller.Name[..^"Controller".Length] : controller.Name;
+                foreach (var method in ControllerMethods(controller))
                 {
-                    if (method.MethodKind != MethodKind.Ordinary || method.IsStatic || method.DeclaredAccessibility != Accessibility.Public)
+                    if (method.MethodKind != MethodKind.Ordinary || method.IsStatic || method.IsGenericMethod || method.DeclaredAccessibility != Accessibility.Public)
                         continue;
-                    var attributes = MvcAttributes(method).ToList();
-                    if (attributes.Any(a => a.AttributeClass!.Name == "NonActionAttribute")) continue;
+                    var hierarchy = OverrideChain(method).ToList();
+                    if (hierarchy.SelectMany(MvcAttributes).Any(a => a.AttributeClass!.Name == "NonActionAttribute")) continue;
+                    var attributes = hierarchy.Select(m => MvcAttributes(m).ToList())
+                        .FirstOrDefault(list => list.Any(IsRouteProvider));
+                    if (attributes is null) continue;
                     var routes = attributes.Where(a => a.AttributeClass!.Name == "RouteAttribute").Select(Template).ToList();
                     var xml = XmlDocumentationReader.Read(method);
-                    var responses = Responses(method, attributes, schemas);
+                    var responseAttributes = hierarchy.SelectMany(MvcAttributes)
+                        .Where(a => a.AttributeClass!.Name == "ProducesResponseTypeAttribute");
+                    var responses = Responses(method, responseAttributes, schemas);
                     var location = method.Locations[0].GetLineSpan();
-                    foreach (var attribute in attributes)
+                    foreach (var (verb, template) in HttpOperations(attributes))
                     {
-                        var attributeName = attribute.AttributeClass!.Name;
-                        if (!attributeName.StartsWith("Http") || !attributeName.EndsWith("Attribute") ||
-                            !Enum.TryParse<HttpVerb>(attributeName[4..^9], true, out var verb)) continue;
-                        var template = Template(attribute);
                         IEnumerable<string> templates = template.Length == 0 && routes.Count > 0 ? routes : [template];
                         var paths = from prefix in prefixes from suffix in templates select Combine(prefix, suffix);
                         foreach (var path in paths.Distinct())
@@ -84,6 +85,82 @@ public class ProjectAnalyzer
             throw new InvalidOperationException($"Обнаружены эндпоинты с одинаковым ключом: {duplicate.Key}." +
                 Environment.NewLine + string.Join(Environment.NewLine, duplicate.Select(e => $"{e.FilePath}:{e.Line}")));
         return new ApiDescription(project.Name, "v1", endpoints) { Components = schemas.Components };
+    }
+
+    private static IEnumerable<IMethodSymbol> ControllerMethods(INamedTypeSymbol controller)
+    {
+        var overridden = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+        for (var type = controller; type is not null; type = type.BaseType)
+        {
+            foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
+            {
+                if (method.OverriddenMethod is not null) overridden.Add(method.OverriddenMethod);
+                if (!overridden.Contains(method)) yield return method;
+            }
+        }
+    }
+
+    private static IEnumerable<IMethodSymbol> OverrideChain(IMethodSymbol method)
+    {
+        for (var current = method; current is not null; current = current.OverriddenMethod)
+            yield return current;
+    }
+
+    private static bool IsRouteProvider(AttributeData attribute) =>
+        attribute.AttributeClass!.AllInterfaces.Any(i =>
+            i.ToDisplayString() == "Microsoft.AspNetCore.Mvc.Routing.IRouteTemplateProvider");
+
+    private static IReadOnlyList<string> ControllerPrefixes(INamedTypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var routes = MvcAttributes(current).Where(a => a.AttributeClass!.Name == "RouteAttribute")
+                .Select(Template).ToList();
+            if (routes.Count > 0) return routes;
+        }
+        return [""];
+    }
+
+    private static bool IsController(INamedTypeSymbol type)
+    {
+        var candidate = type.Name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase);
+        for (var ancestor = type; ancestor is not null; ancestor = ancestor.BaseType)
+        {
+            foreach (var attribute in MvcAttributes(ancestor))
+            {
+                if (attribute.AttributeClass!.Name == "NonControllerAttribute") return false;
+                if (attribute.AttributeClass.Name is "ControllerAttribute" or "ApiControllerAttribute") candidate = true;
+            }
+        }
+        return candidate;
+    }
+
+    private static IEnumerable<(HttpVerb Verb, string Template)> HttpOperations(IEnumerable<AttributeData> attributes)
+    {
+        foreach (var attribute in attributes)
+        {
+            var name = attribute.AttributeClass!.Name;
+            if (name == "AcceptVerbsAttribute")
+            {
+                var template = attribute.NamedArguments.FirstOrDefault(arg => arg.Key == "Route").Value.Value as string ?? "";
+                foreach (var arg in attribute.ConstructorArguments)
+                {
+                    IEnumerable<TypedConstant> methods = arg.Kind == TypedConstantKind.Array ? arg.Values : [arg];
+                    foreach (var method in methods)
+                    {
+                        if (method.Value is not string token || !Enum.TryParse<HttpVerb>(token, true, out var verb)
+                            || !string.Equals(token, verb.ToString(), StringComparison.OrdinalIgnoreCase))
+                            throw new NotSupportedException($"Неподдерживаемый HTTP-метод: {method.Value}");
+                        yield return (verb, template);
+                    }
+                }
+            }
+            else if (name.StartsWith("Http") && name.EndsWith("Attribute")
+                && Enum.TryParse<HttpVerb>(name[4..^9], true, out var verb))
+            {
+                yield return (verb, Template(attribute));
+            }
+        }
     }
 
     private static IEnumerable<AttributeData> MvcAttributes(ISymbol symbol) =>
@@ -126,7 +203,7 @@ public class ProjectAnalyzer
 
     private static string Display(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
 
-    private static List<ApiResponse> Responses(IMethodSymbol method, List<AttributeData> attributes, DtoSchemas schemas)
+    private static List<ApiResponse> Responses(IMethodSymbol method, IEnumerable<AttributeData> attributes, DtoSchemas schemas)
     {
         var result = new List<ApiResponse>();
         var type = method.ReturnType;
@@ -134,14 +211,15 @@ public class ProjectAnalyzer
             wrapper.Name is "Task" or "ValueTask" or "ActionResult")
             type = wrapper.TypeArguments[0];
         var inferred = type.SpecialType == SpecialType.System_Void || type.Name is "IActionResult" or "ActionResult" or "Task" or "ValueTask" ? null : type;
-        foreach (var attribute in attributes.Where(a => a.AttributeClass!.Name == "ProducesResponseTypeAttribute"))
+        foreach (var attribute in attributes)
         {
             var args = attribute.ConstructorArguments;
             if (args.FirstOrDefault(a => a.Value is int).Value is not int status) continue;
             var body = attribute.AttributeClass!.TypeArguments.FirstOrDefault() ??
                 args.FirstOrDefault(a => a.Kind == TypedConstantKind.Type).Value as ITypeSymbol;
             if (status is >= 200 and < 300 and not 204) body ??= inferred;
-            result.Add(Response(status, body, schemas));
+            if (!result.Any(response => response.StatusCode == status))
+                result.Add(Response(status, body, schemas));
         }
         if (result.Count == 0 && inferred is not null) result.Add(Response(200, inferred, schemas));
         return result;

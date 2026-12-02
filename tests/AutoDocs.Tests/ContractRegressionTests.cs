@@ -10,17 +10,36 @@ namespace AutoDocs.Tests;
 
 public class ContractRegressionTests
 {
-    // Compile fixtures against the SDK reference assemblies selected for this target framework.
-    private static readonly MetadataReference[] References = Directory
-        .GetFiles(Path.Combine(AppContext.BaseDirectory, "FixtureReferences"), "*.dll")
-        .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
-        .ToArray();
+    private static readonly Lazy<MetadataReference[]> References = new(CreateReferences);
+
+    private static MetadataReference[] CreateReferences()
+    {
+        var frameworkDirectories = new[]
+        {
+            Path.GetDirectoryName(typeof(object).Assembly.Location)!,
+            Path.GetDirectoryName(typeof(Microsoft.AspNetCore.Mvc.ControllerBase).Assembly.Location)!
+        };
+
+        var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var directory in frameworkDirectories.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var path in Directory.EnumerateFiles(directory, "*.dll"))
+            {
+                using var stream = File.OpenRead(path);
+                using var image = new System.Reflection.PortableExecutable.PEReader(stream);
+                if (image.HasMetadata)
+                    paths.TryAdd(Path.GetFileName(path), path);
+            }
+        }
+
+        return paths.Values.Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).ToArray();
+    }
 
     private static async Task<ApiDescription> Analyze(string code)
     {
         using var workspace = new AdhocWorkspace();
         var project = workspace.AddProject("Fixture", LanguageNames.CSharp)
-            .WithMetadataReferences(References)
+            .WithMetadataReferences(References.Value)
             .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));
         project = project.AddDocument("Fixture.cs", "using Microsoft.AspNetCore.Mvc;\n" + code).Project;
@@ -63,6 +82,79 @@ public class ContractRegressionTests
         }
         var read = await Read(await new OpenApiGenerator().GenerateAsync(api));
         Assert.Empty(new ApiComparer().Compare(read, api));
+    }
+
+    [Fact]
+    public async Task AcceptVerbsProducesSeparateOperationsAndIgnoresNonControllers()
+    {
+        var api = await Analyze("""
+            [NonController]
+            public class HiddenController { [HttpGet("/hidden")] public int Get() => 0; }
+            [Controller, Route("items")]
+            public class Catalog
+            {
+                [AcceptVerbs("GET", "POST", Route = "search")] public int Search() => 1;
+            }
+            """);
+        Assert.Equal(new[] { "GET /items/search", "POST /items/search" }, api.Endpoints.Select(e => e.Key).Order());
+        var docs = await Read(await new OpenApiGenerator().GenerateAsync(api));
+        Assert.Empty(new ApiComparer().Compare(docs, api));
+        Assert.Single(new ApiComparer().Compare(docs, api with { Endpoints = api.Endpoints.Take(1).ToList() }));
+    }
+
+    [Fact]
+    public async Task DerivedControllerIncludesInheritedAndOverriddenActions()
+    {
+        const string code = """
+            [Route("api/[controller]")]
+            public abstract class ResourceBase : ControllerBase
+            {
+                [HttpGet("{id}")] public int Get(int id) => id;
+                [HttpPost] public virtual int Add() => 1;
+                [NonAction][HttpDelete] public virtual int Helper() => 0;
+            }
+            public class BooksController : ResourceBase
+            {
+                public override int Add() => 2;
+                public override int Helper() => 3;
+            }
+            """;
+        var current = await Analyze(code);
+        Assert.Equal(new[] { "GET /api/Books/{id}", "POST /api/Books" }, current.Endpoints.Select(e => e.Key).Order());
+        var baseline = await Read(await new OpenApiGenerator().GenerateAsync(current));
+        Assert.Empty(new ApiComparer().Compare(baseline, current));
+        var changed = await Analyze(code.Replace("[HttpGet", "[HttpPut"));
+        Assert.Equal(2, new ApiComparer().Compare(baseline, changed).Count);
+    }
+
+    [Theory]
+    [InlineData("public record Input([System.ComponentModel.DataAnnotations.StringLength(20, MinimumLength = 2)] string Name);")]
+    [InlineData("public class Input { [System.ComponentModel.DataAnnotations.MinLength(2), System.ComponentModel.DataAnnotations.MaxLength(20)] public string Name {get; set;} = string.Empty; }")]
+    public async Task ChangedStringValidationIsDetected(string declaration)
+    {
+        const string controller = """
+            [Route("items")] public class ItemsController : ControllerBase
+            {
+                [HttpPost] public Input Save([FromBody] Input item) => item;
+            }
+            """;
+        var initial = await Analyze(declaration + controller);
+        var docs = await Read(await new OpenApiGenerator().GenerateAsync(initial));
+        var schema = Assert.Single(docs.Components!.Schemas!).Value.Properties!["name"];
+        Assert.Equal(2, schema.MinLength);
+        Assert.Equal(20, schema.MaxLength);
+        Assert.Empty(new ApiComparer().Compare(docs, initial));
+        var changed = await Analyze(declaration.Replace("20", "40") + controller);
+        Assert.Equal(2, new ApiComparer().Compare(docs, changed).Count);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("wrong.txt")]
+    public void ProjectValidationRejectsIncorrectInput(string path)
+    {
+        Assert.Throws<ArgumentException>(() => ProjectInput.Resolve(path));
     }
 
     [Theory]
@@ -139,3 +231,4 @@ public class ContractRegressionTests
         finally { root.Delete(true); }
     }
 }
+

@@ -1,4 +1,6 @@
-﻿namespace AutoDocs.Core.Model
+﻿
+
+namespace AutoDocs.Core.Model
 {
     public enum HttpVerb
     {
@@ -8,6 +10,7 @@
         Delete,
         Patch,
         Head,
-        Options
+        Options,
+        Trace
     }
 }

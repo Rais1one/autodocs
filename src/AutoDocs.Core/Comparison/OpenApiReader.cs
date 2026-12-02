@@ -47,7 +47,7 @@ public class OpenApiReader
                     true,
                     out var verb))
                 {
-                    continue;
+                    throw new InvalidDataException($"Неподдерживаемый HTTP-метод: {operationEntry.Key.Method}");
                 }
 
                 var operation = operationEntry.Value;
